@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metrictm"
+version = "0.1.0.dev0"
+description = "Fixed-correspondence TM-score screening for RNA structure ensembles"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["numpy>=1.23.5"]
+
+[project.optional-dependencies]
+structures = ["gemmi>=0.6.7"]
+
+[dependency-groups]
+dev = ["gemmi>=0.6.7", "scipy>=1.9.3"]
+
+[project.scripts]
+metrictm = "metrictm.cli:main"
+
+[tool.setuptools]
+packages = ["metrictm"]

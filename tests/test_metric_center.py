@@ -1,6 +1,6 @@
 import unittest
 
-from centers import center_pair_bounds
+from metrictm.centers import center_pair_bounds
 
 
 class MetricCenter(unittest.TestCase):

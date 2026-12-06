@@ -1,0 +1,2 @@
+include uv.lock screen_pool.py
+recursive-include examples *.pdb
