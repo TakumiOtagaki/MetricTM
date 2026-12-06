@@ -31,18 +31,36 @@ def index(coords, seed=20261206):
     return poses, lengths
 
 
-def screen(coords, d: float, tau: float = 0.8) -> Iterator[PairResult]:
-    """Screen an (N,L,3) array in angstroms using a shared scale d in angstroms.
+def _standard_scale(length, molecule):
+    """Final-score normalization for fixed-length RNA or protein traces (US-align)."""
+    if molecule == 'protein':
+        return 0.5 if length <= 21 else max(0.5, 1.24 * (length - 15)**(1/3) - 1.8)
+    for maximum, scale in ((11, 0.3), (15, 0.4), (19, 0.5), (23, 0.6), (29, 0.7)):
+        if length <= maximum:
+            return scale
+    return 0.6 * np.sqrt(length - 0.5) - 2.5
 
+
+def screen(coords, d: Optional[float] = None, tau: float = 0.8, *, molecule: str = 'rna') -> Iterator[PairResult]:
+    """Screen an (N,L,3) array in angstroms using the length-dependent scale for molecule.
+
+    For unlabeled protein coordinates, pass molecule='protein'. An explicit d
+    overrides the standard scale (angstroms).
     Every model must have the same ordered sites. Results are yielded once per
     unordered pair, in index order. Validation occurs when iteration begins.
     A pair is accepted at lower >= tau and rejected at upper < tau.
     """
     coords = np.asarray(coords, dtype=np.float64)
     if (coords.ndim != 3 or coords.shape[-1] != 3 or min(coords.shape[:2]) < 2
-            or not np.isfinite(coords).all() or not np.isfinite(d) or d <= 0
+            or not np.isfinite(coords).all()
             or not 0 <= tau <= 1):
         raise ValueError('need finite (N,L,3) coordinates, N,L >= 2, d > 0 and 0 <= tau <= 1')
+    if molecule not in ('rna', 'protein'):
+        raise ValueError("molecule must be 'rna' or 'protein'")
+    if d is None:
+        d = _standard_scale(coords.shape[1], molecule)
+    elif not np.isfinite(d) or d <= 0:
+        raise ValueError('d must be finite and positive')
     poses, features = index(coords)
     # Use model 0 as the predeclared representative. Each spoke gets one fit.
     spokes = {(0,j): score(fit(coords[j], coords[0]), coords[0], d)
@@ -67,14 +85,17 @@ def screen(coords, d: float, tau: float = 0.8) -> Iterator[PairResult]:
         yield PairResult(i, j, state, reason, float(lower), float(upper))
 
 
-def screen_files(files: Iterable[Union[str, Path]], *, d: float, tau: float = 0.8,
-                 chain: Optional[str] = None) -> Iterator[PairResult]:
+def screen_files(files: Iterable[Union[str, Path]], *, d: Optional[float] = None, tau: float = 0.8,
+                 chain: Optional[str] = None, molecule: Optional[str] = None) -> Iterator[PairResult]:
     """Read one pool NPZ or ordered single-model PDB/mmCIF files and screen it.
 
-    For structure files, supply the same RNA chain ID for every model.
+    For structure files, supply the same chain ID for every model.
+    Residue names select RNA or protein automatically. NPZ defaults to RNA.
     The file reader checks that residue names, IDs and order match.
     """
     if isinstance(files, (str, Path)):
         raise ValueError('provide a sequence of paths, e.g. [path]')
-    coords = read_pool([Path(path) for path in files], chain)
-    return screen(coords, d, tau)
+    coords, detected = read_pool([Path(path) for path in files], chain)
+    if detected is not None and molecule is not None and detected != molecule:
+        raise ValueError(f'selected chain is {detected}, requested {molecule}')
+    return screen(coords, d, tau, molecule=detected or ('rna' if molecule is None else molecule))

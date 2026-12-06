@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'examples'
 
 
-def run_cli(files):
+def run_cli(files, *options):
     return subprocess.run(
         [sys.executable, str(ROOT / 'screen_pool.py'), *map(str, files),
-         '--chain', 'A', '--d', '1'],
+         '--chain', 'A', *options],
         text=True, capture_output=True,
     )
 
@@ -37,7 +37,28 @@ class StructureCLI(unittest.TestCase):
         rows = list(csv.DictReader(cif.stdout.splitlines()))
         self.assertEqual(len(rows), 6)
         self.assertEqual([row['decision'] for row in rows[:3]],
-                         ['unresolved', 'reject', 'accept'])
+                         ['reject', 'reject', 'accept'])
+
+    def test_detects_protein_from_residues(self):
+        with TemporaryDirectory() as folder:
+            files = []
+            for name in 'ab':
+                source = (EXAMPLES / f'{name}.pdb').read_text()
+                for base, amino in zip('ACGU', ('ALA', 'CYS', 'GLY', 'VAL')):
+                    source = source.replace(f" C3' {base:>3} A", f" CA  {amino} A")
+                path = Path(folder) / f'{name}.pdb'
+                path.write_text(source)
+                files.append(path)
+            auto = run_cli(files)
+            self.assertEqual(auto.returncode, 0, auto.stderr)
+            self.assertEqual(auto.stdout, run_cli(files, '--d', '0.5').stdout)
+            self.assertNotEqual(auto.stdout, run_cli(files, '--d', '0.3').stdout)
+            self.assertNotEqual(run_cli(files, '--molecule', 'rna').returncode, 0)
+            cif = Path(folder) / 'protein.cif'
+            gemmi.read_structure(str(files[0])).make_mmcif_document().write_file(str(cif))
+            self.assertEqual(auto.stdout, run_cli([cif, files[1]]).stdout)
+            files[0].write_text(source.replace(" CA  ALA A", " C3'   A A"))
+            self.assertIn('mixed RNA/protein', run_cli(files).stderr)
 
     def test_mismatched_residue_is_rejected(self):
         original = EXAMPLES / 'a.pdb'
