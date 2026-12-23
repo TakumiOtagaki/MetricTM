@@ -193,3 +193,34 @@ RNA or protein scale, including the positive algebraic root for long chains.
   has no separate memory cap. Do not use this option for routine pool scans.
 - Run the optional tests with
   `uv run --locked --extra exact --extra structures python -m unittest discover -s tests`.
+
+### Can one more reweighted Kabsch step rule out optimality?
+
+```python
+check = tm.check_optimality(X, Y, R, t, molecule="protein")
+if check.status == "not_optimal":
+    print(check.score, check.updated_score, check.gain)
+    aligned = X @ check.updated_rotation.T + check.updated_translation
+```
+
+Here the supplied motion acts on column vectors as R x + t. For arrays of
+already superposed points, use `tm.check_optimality(search.aligned, Y)` with
+the same molecule and scale as the search. In this case the returned motion
+is relative to the already superposed coordinates.
+
+With squared scaled residuals z and scores q = 1/(1+z), a global maximizer
+must minimize the sum of q² z with its own weights q² held fixed.
+The check runs one weighted Kabsch step. In exact arithmetic the actual
+score gain is at least `tangent_gain`, the decrease of that weighted sum
+divided by the number of residues. We compare scores, since two different
+rotations can give the same optimum.
+
+- `not_optimal` means the updated score improved by more than `atol`
+  (default 1e-10). This is a floating-point diagnostic.
+- `inconclusive` means no such improvement was observed. Even an exact
+  fixed point can be suboptimal. For sites at ±1 and ±2 on the same axis
+  with d=1, the identity scores 0.5 and is stationary under this update.
+  Translating by one unit gives 0.6.
+
+This check concerns one pose, independent of any threshold. It cannot
+bound how much a different search might improve the score.

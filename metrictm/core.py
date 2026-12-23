@@ -26,14 +26,19 @@ def score(x, y, d0):
     return np.mean(1 / (1 + squared_scaled(x, y, d0)))
 
 
-def fit(x, y, weights=None):
+def _weighted_motion(x, y, weights=None):
     residuals(x, y)
     cx, cy = (np.average(z, axis=0, weights=weights) for z in (x, y))
     a, b = x - cx, y - cy
     u, _, vt = np.linalg.svd((a if weights is None else a * weights[:, None]).T @ b)
     if np.linalg.det(u @ vt) < 0:
         u[:, -1] *= -1
-    return a @ (u @ vt) + cy
+    return cx, u @ vt, cy
+
+
+def fit(x, y, weights=None):
+    cx, row_rotation, cy = _weighted_motion(x, y, weights)
+    return (x-cx) @ row_rotation + cy
 
 
 def refine(x, y, d0, pose, iterations=10):

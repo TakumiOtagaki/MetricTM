@@ -4,3 +4,4 @@ from .core import (coordinates, fit, matching_features, matching_upper, pivot_bo
                    refine, residuals, score, squared_scaled, two_point_penalty)
 from .search import Bounds, PairSearch, compare, compare_all, compare_files
 from .exact import ExactDecision, decide_exact
+from .optimality import OptimalityCheck, check_optimality
