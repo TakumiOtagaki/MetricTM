@@ -11,7 +11,7 @@ class Progressive(unittest.TestCase):
     def test_resume(self):
         x, _, y, _ = demo()
         q = tm.PairSearch(x, y, d=1)
-        first = q.advance()
+        first = q.advance(mode="fast")
         second = q.advance(max_splits=20)
         third = q.advance(max_splits=80)
         self.assertLess(third.upper, first.upper)
@@ -82,9 +82,27 @@ class Progressive(unittest.TestCase):
     def test_assignment_kept_on_resume(self):
         x,y = np.random.default_rng(12).normal(size=(2,9,3))
         q = tm.PairSearch(x,y)
-        r = q.advance(max_splits=2)
-        tight = q.advance(assignment=True)
+        r = q.advance(mode="fast",max_splits=2)
+        tight = q.advance(mode="fast",assignment=True)
         self.assertLess(tight.upper, r.upper)
         last = q.advance(max_splits=10)
         self.assertLessEqual(last.upper,tight.upper)
         self.assertLessEqual(last.lower,last.upper)
+
+    def test_presets_are_cumulative(self):
+        x,y = np.random.default_rng(10).normal(size=(2,12,3))
+        q = tm.PairSearch(x,y)
+        seq = [q.advance(mode=k) for k in ('fast','standard','thorough')]
+        self.assertEqual([s.splits for s in seq], [0,16,256])
+        for a,b in zip(seq,seq[1:]):
+            self.assertLessEqual(a.lower,b.lower)
+            self.assertGreaterEqual(a.upper,b.upper)
+        for mode,stage in zip(('standard','thorough'),seq[1:]):
+            r = tm.compare(x,y,mode=mode)
+            self.assertEqual((r.lower,r.upper), (stage.lower,stage.upper))
+        self.assertEqual(tm.compare(x,y).lower,seq[1].lower)
+        self.assertEqual(q.advance().splits,256)
+        with self.assertRaises(ValueError):
+            tm.compare(x,y,mode='slow')
+        with self.assertRaises(ValueError):
+            list(tm.compare_all([x,y],tau=.9,mode='bad'))

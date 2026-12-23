@@ -4,7 +4,7 @@ Screen RNA or protein models of the same target for pairs that can attain a spec
 
 ## Try the four-structure example
 
-From the repository root, install the project and run the example with uv:
+From the repository root, install the project and run the example with uv. For progressive score intervals, see [the Python modes](#progressive-comparisons-experimental-python-api).
 
 ```bash
 uv sync --locked --extra structures
@@ -12,9 +12,9 @@ uv run --locked metrictm examples/{a,b,c,d}.pdb --chain A --tau 0.8
 ```
 
 With pip (Python 3.9 or later), use `python -m pip install '.[structures]'`
-inside your environment and run the same `metrictm` command. For NumPy-only
+inside your environment and run the same `metrictm` command. For array-based
 workflows use `python -m pip install .` or `uv sync --locked --no-dev`.
-Coordinates are sufficient for screening; Gemmi reads PDB/mmCIF files.
+NumPy and SciPy are installed by default. Coordinates are sufficient for screening. Gemmi reads PDB/mmCIF files.
 
 The example files contain synthetic four-residue traces. The CSV indices follow the input order, starting at zero. Pair (0,3) is accepted because the traces agree up to translation. Pair (0,2) is rejected because its upper bound falls below 0.8. Pair (0,1) is also rejected at the standard four-residue RNA scale.
 
@@ -78,16 +78,24 @@ print(r.lower, r.upper, r.gap, r.stopped_by)
 - `atol` is an absolute tolerance in TM-score units. If `gap <= atol`, the
   best attained score is within this tolerance of the optimum. That need
   not settle a threshold inside the interval. With both goals the first wins.
-- Set `assignment=True` to tighten the upper bound using all internal
-  distances before splitting (`uv run --with 'scipy>=1.9.3'` or
-  `python -m pip install 'scipy>=1.9.3'`). This solves a dense assignment
-  on residue indices within each structure. Correspondence across the
-  structures stays fixed. It needs quadratic memory and can take cubic
-  time. The optional SciPy import and assignment are not interruptible.
-- By default, try ordinary Kabsch, eight internal-distance matchings and up
-  to ten reweighted updates. With a tolerance or time budget, also try up to
-  256 splits of the residue score ranges. Set `max_splits` explicitly to
-  change this cap. A split can launch up to ten more updates.
+- Choose one of the following presets. The first goal met stops the search,
+  even if some of the work in the table remains.
+
+| Mode | Starts for reweighted Kabsch | Dense assignment | Total score box splits |
+|---|---:|---|---:|
+| `fast` | 1 | no | 0 |
+| `standard` (default) | 5 | yes | 16 |
+| `thorough` | 5 | yes | 256 |
+
+All modes use eight sets of disjoint residue pairs. The first superposition
+uses all residues and the four additional starts use evenly spaced half-chain
+windows. Each start gets up to ten full-chain updates. Dense assignment
+optimizes the weights of internal distances and leaves correspondence
+between structures fixed. It takes quadratic memory and up to cubic time.
+A split can launch additional updates from a better superposition.
+
+- `max_splits` explicitly overrides the preset with an **additional** number
+  of splits for this call. `assignment` overrides the dense assignment switch.
 - `max_seconds` is a soft limit per call after initialization, checked
   between updates and splits. Use a split count for reproducible work.
   `stopped_by` reports `threshold`, `gap`, `time` or `split_limit`.
@@ -97,10 +105,18 @@ print(r.lower, r.upper, r.gap, r.stopped_by)
 
 ```python
 search = tm.PairSearch(X, Y, molecule="protein")
-first = search.advance(tau=0.8)
-later = search.advance(atol=0.01, max_splits=512)
-aligned_X = search.aligned  # copy of X superposed on Y, scoring later.lower
+r = search.advance(mode="fast")
+if r.gap > 0.05:
+    r = search.advance(mode="standard")
+if r.gap > 0.01:
+    r = search.advance(mode="thorough")
+aligned_X = search.aligned  # copy of X superposed on Y, scoring r.lower
 ```
+
+Modes are cumulative. Moving from standard to thorough adds at most 240
+splits. Calling the same mode twice after exhausting it adds no work.
+The gap checks above are caller choices. A jump straight to standard runs
+all its stages unless a goal or the time budget stops it earlier.
 
 The session keeps the active search tree in memory. Time and split counts
 in the result are cumulative. Each split stores at most two new arrays
@@ -118,11 +134,11 @@ files = sorted(Path("examples").glob("*.pdb"))
 with open("pairs.csv", "w", newline="") as out:
     writer = csv.writer(out)
     writer.writerow(["model_i", "model_j", "lower", "upper", "gap", "stopped_by"])
-    for i, j, r in tm.compare_files(files, chain="A", atol=0.02, max_splits=64):
+    for i, j, r in tm.compare_files(files, chain="A", atol=0.02, mode="standard"):
         writer.writerow([files[i].name, files[j].name, r.lower, r.upper, r.gap, r.stopped_by])
 ```
 
-For arrays use `compare_all(coords, tau=0.8, max_splits=64)`. In threshold
+For arrays use `compare_all(coords, tau=0.8)`. In threshold
 mode the initial pool screen can skip pairwise work (`stopped_by="screen"`).
 Its lower bound can come from the triangle inequality. Reported seconds
 exclude shared screening and file loading. Omit `tau` to refine every pair.
@@ -136,3 +152,44 @@ weighted least squares to bound each box of residue scores and evaluates
 the resulting superposition on the original coordinates. It omits the
 stronger verification stages from the research benchmarks. The running
 time and coverage of those benchmarks do not apply to this API.
+
+### Exact threshold checks for tiny examples
+
+Install optional dependencies with `uv sync --locked --extra exact` or
+`python -m pip install '.[exact]'`. None of the three modes calls an exact
+solver automatically. Use the original coordinates, including all digits
+of interest. This check concerns a fixed correspondence.
+
+```python
+import metrictm as tm
+
+X = [[0, 0, 0], [1, 0, 0]]
+Y = [[0, 0, 0], [2, 0, 0]]
+for tau in ("0.8", "0.800000000000000001"):
+    r = tm.decide_exact(X, Y, tau=tau, d=1, backend="cad", max_seconds=10)
+    print(r.decision, r.reason)  # accept at equality, reject just above
+```
+
+The decision asks whether **any** proper rotation and translation attain a
+score **at least** tau. It does not compute the optimum or return a pose.
+Numbers are read as rationals via their string representations, so use
+decimal strings to preserve input precision. Omitting d uses the exact
+RNA or protein scale, including the positive algebraic root for long chains.
+
+- `backend="nlsat"` (default for this function) uses Z3 for nonlinear real
+  feasibility. An auxiliary variable per site avoids expanding the product
+  of the denominators.
+- `backend="cad"` is an experimental reference implementation of
+  cylindrical algebraic decomposition. It clears positive denominators,
+  projects polynomial coefficients and rank conditions using SymPy, then
+  uses Z3 to isolate and sample real roots and intervening intervals.
+  Two sites reduce to a translation along a line. At tau=1, subtracting
+  the first pair eliminates translation and quaternion constraints become
+  linear before normalization.
+- Either method can take prohibitive time and memory, even for short chains.
+  The default timeout is five seconds including worker startup. A timeout
+  or an inconclusive solver response returns `unresolved`. Setting
+  `max_seconds=None` removes the timeout and is discouraged. The worker
+  has no separate memory cap. Do not use this option for routine pool scans.
+- Run the optional tests with
+  `uv run --locked --extra exact --extra structures python -m unittest discover -s tests`.

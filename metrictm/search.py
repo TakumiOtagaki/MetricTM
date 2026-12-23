@@ -30,13 +30,20 @@ class Bounds:
         return self.upper - self.lower
 
 
+# Extra starts, dense assignment, cumulative split target.
+_MODES = {'fast': (0, False, 0), 'standard': (4, True, 16),
+          'thorough': (4, True, 256)}
+
+
 def _decision(b, u, tau):
     if tau is None:
         return None
     return 'accept' if b >= tau else 'reject' if u < tau else 'unresolved'
 
 
-def _check(tau, atol, max_seconds, max_splits):
+def _check(tau, atol, max_seconds, max_splits, mode):
+    if mode not in _MODES:
+        raise ValueError("mode must be fast, standard or thorough")
     for name, value in [('tau', tau), ('atol', atol)]:
         if value is not None and not 0 <= value <= 1:
             raise ValueError(f'{name} must be in [0,1]')
@@ -75,6 +82,8 @@ class PairSearch:
         self._splits = 0
         self._assigned = False
         self._rk_left = 10
+        self._current = self._best
+        self._starts = 0
         self._seconds = perf_counter() - start
 
     @property
@@ -88,6 +97,26 @@ class PairSearch:
         if value > old:
             self._b, self._best = value, pose
         return self._b - old
+
+    def _start_window(self):
+        n = len(self._x)
+        width = n//2
+        left = (n-width)*self._starts//3
+        self._starts += 1
+        w = np.zeros(n)
+        w[left:left+width] = 1
+        self._current = fit(self._x, self._y, w)
+        self._consider(self._current)
+        self._rk_left = 10
+
+    def _update(self):
+        # A new start can initially score less than the incumbent.
+        w = (1+squared_scaled(self._current, self._y, self._d))**-2
+        prev = score(self._current, self._y, self._d)
+        self._current = fit(self._x, self._y, w)
+        self._consider(self._current)
+        gain = score(self._current, self._y, self._d) - prev
+        self._rk_left = self._rk_left-1 if gain > 1e-10 else 0
 
     def _assignment(self):
         try:
@@ -111,6 +140,7 @@ class PairSearch:
             gain = self._consider(pose)
             if gain > 1e-10:
                 self._rk_left = 10
+                self._current = pose
             z = squared_scaled(pose, self._y, self._d)
             upper = min(upper, float(np.mean(a+b-w*(1+z))))
         upper = min(self._u, upper)
@@ -131,13 +161,14 @@ class PairSearch:
         self._splits += 1
         self._u = min(self._u, max(self._b, -self._queue[0][0])) if self._queue else self._b
 
-    def advance(self, *, tau=None, atol=None, max_seconds=None, max_splits=None, assignment=False):
+    def advance(self, *, tau=None, atol=None, max_seconds=None, max_splits=None, assignment=None, mode="standard"):
         """Stop at the first satisfied goal or budget. Counts and time are cumulative."""
-        _check(tau, atol, max_seconds, max_splits)
+        _check(tau, atol, max_seconds, max_splits, mode)
         start = perf_counter()
-        if max_splits is None:
-            max_splits = 256 if atol is not None or max_seconds is not None else 0
-        limit = self._splits + max_splits
+        starts, dense, target = _MODES[mode]
+        if assignment is None:
+            assignment = dense
+        limit = target if max_splits is None else self._splits + max_splits
         while True:
             if not (0 <= self._b <= self._u + 1e-10 and self._u <= 1):
                 raise ArithmeticError('inconsistent numerical bounds')
@@ -150,9 +181,10 @@ class PairSearch:
             elif max_seconds is not None and perf_counter()-start >= max_seconds:
                 reason = 'time'
             elif self._rk_left:
-                w = (1+squared_scaled(self._best, self._y, self._d))**-2
-                gain = self._consider(fit(self._x, self._y, w))
-                self._rk_left = self._rk_left-1 if gain > 1e-10 else 0
+                self._update()
+                continue
+            elif self._starts < starts:
+                self._start_window()
                 continue
             elif assignment and not self._assigned:
                 self._assignment()
@@ -167,18 +199,18 @@ class PairSearch:
 
 
 def compare(x, y, *, molecule='rna', d=None, tau=None, atol=None,
-            max_seconds=None, max_splits=None, assignment=False):
+            max_seconds=None, max_splits=None, assignment=None, mode="standard"):
     """Return one interval, with optional threshold and accuracy goals."""
     return PairSearch(x, y, molecule=molecule, d=d).advance(
         tau=tau, atol=atol, max_seconds=max_seconds, max_splits=max_splits,
-        assignment=assignment)
+        assignment=assignment, mode=mode)
 
 
 def compare_all(coords, *, molecule='rna', d=None, tau=None, atol=None,
-                max_seconds=None, max_splits=None, assignment=False):
+                max_seconds=None, max_splits=None, assignment=None, mode="standard"):
     """Yield (i,j,Bounds) with per-pair budgets. Screen first for threshold queries."""
-    _check(tau, atol, max_seconds, max_splits)
-    options = dict(atol=atol, max_seconds=max_seconds, max_splits=max_splits, assignment=assignment)
+    _check(tau, atol, max_seconds, max_splits, mode)
+    options = dict(atol=atol, max_seconds=max_seconds, max_splits=max_splits, assignment=assignment, mode=mode)
     coords = np.asarray(coords, dtype=float)
     if coords.ndim != 3 or len(coords) < 2:
         raise ValueError('expected a pool of at least two traces')
