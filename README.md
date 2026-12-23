@@ -110,8 +110,19 @@ if r.gap > 0.05:
     r = search.advance(mode="standard")
 if r.gap > 0.01:
     r = search.advance(mode="thorough")
-aligned_X = search.aligned  # copy of X superposed on Y, scoring r.lower
+print(r.tm_score, r.upper)  # r.tm_score == r.lower
+aligned_X = r.g(X)
+R, t = r.g.rotation, r.g.translation
+# Equivalently, aligned_X = X @ R.T + t
 ```
+
+Each result saves the best rigid motion found so far, including when the
+search stops early. The motion maps X into the coordinate frame of Y.
+Apply it to all atoms of X with `r.g(all_atoms_X)` if the search used a
+subset of atoms. The reported score refers to the original matched sites.
+It is a lower bound on the optimum. A later call to `advance` leaves
+earlier results unchanged. `search.aligned` always gives the latest placement.
+The same `r.g` and `r.tm_score` are available from `tm.compare(X, Y)`.
 
 Modes are cumulative. Moving from standard to thorough adds at most 240
 splits. Calling the same mode twice after exhausting it adds no work.
@@ -140,7 +151,10 @@ with open("pairs.csv", "w", newline="") as out:
 
 For arrays use `compare_all(coords, tau=0.8)`. In threshold
 mode the initial pool screen can skip pairwise work (`stopped_by="screen"`).
-Its lower bound can come from the triangle inequality. Reported seconds
+For each pair (i, j), r.g maps model i onto model j. Even for a pair
+accepted through a shared pivot, we compose the motions and score the
+result directly. The lightweight `screen` API still returns bounds only
+and can use the triangle inequality without scoring that placement. Reported seconds
 exclude shared screening and file loading. Omit `tau` to refine every pair.
 The budget applies separately to each of N(N-1)/2 comparisons.
 

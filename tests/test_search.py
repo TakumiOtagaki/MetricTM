@@ -106,3 +106,50 @@ class Progressive(unittest.TestCase):
             tm.compare(x,y,mode='slow')
         with self.assertRaises(ValueError):
             list(tm.compare_all([x,y],tau=.9,mode='bad'))
+
+    def assert_motion(self, x, y, result):
+        g = result.g
+        self.assertAlmostEqual(np.linalg.det(g.rotation), 1.)
+        np.testing.assert_allclose(g.rotation.T @ g.rotation, np.eye(3), atol=1e-12)
+        aligned = x @ g.rotation.T + g.translation
+        np.testing.assert_allclose(g(x), aligned, atol=1e-12)
+        self.assertEqual(result.tm_score, result.lower)
+        self.assertAlmostEqual(tm.score(aligned, y, 1.), result.lower, places=14)
+
+    def test_motion_direction(self):
+        x = np.vstack([np.eye(3), np.zeros(3)])
+        y = x[:, [2, 0, 1]] + [7., -2., 9.]
+        result = tm.compare(x, y, d=1, max_seconds=0)
+        self.assert_motion(x, y, result)
+        np.testing.assert_allclose(result.g(x), y, atol=1e-12)
+        np.testing.assert_allclose(result.g(x[0]), y[0], atol=1e-12)
+        with self.assertRaises(ValueError):
+            result.g.rotation[0,0] = 0
+
+    def test_motion_snapshot(self):
+        x, y = np.random.default_rng(7).normal(size=(2, 12, 3))
+        search = tm.PairSearch(x, y, d=1)
+        initial = search.advance(max_seconds=0)
+        saved = initial.g(x)
+        for mode in ('fast', 'standard', 'thorough'):
+            result = search.advance(mode=mode)
+            self.assert_motion(x, y, result)
+            np.testing.assert_array_equal(result.g(x), search.aligned)
+        self.assertGreater(result.lower, initial.lower)
+        np.testing.assert_array_equal(initial.g(x), saved)
+        self.assert_motion(x, y, initial)
+
+    def test_motion_for_screened_and_refined_pairs(self):
+        rng = np.random.default_rng(9)
+        x = rng.normal(size=(10, 3))
+        z = np.stack([x, x[:, [1, 2, 0]] + 4, x + rng.normal(scale=.05, size=x.shape),
+                      x*10, rng.normal(size=x.shape)])
+        self.assertTrue(any(r.reason.startswith('center_') for r in tm.screen(z, d=1)))
+        for tau in (None, .8, .4):
+            for i, j, result in tm.compare_all(z, tau=tau, d=1):
+                self.assert_motion(z[i], z[j], result)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'test.npz'
+            np.savez(path, coords=z)
+            for i, j, result in tm.compare_files([path], tau=.8, d=1):
+                self.assert_motion(z[i], z[j], result)

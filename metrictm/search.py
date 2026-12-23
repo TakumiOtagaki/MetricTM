@@ -10,8 +10,8 @@ from typing import Optional
 
 import numpy as np
 
-from .api import _standard_scale, screen
-from .core import (coordinates, fit, matching_features, matching_upper, score,
+from .api import _standard_scale, _reference_features, _validate_pool
+from .core import (RigidTransform, _transform, coordinates, matching_features, matching_upper, score,
                    squared_scaled, two_point_penalty)
 from .structure_input import read_pool
 
@@ -24,6 +24,12 @@ class Bounds:
     stopped_by: str
     splits: int
     seconds: float
+    g: RigidTransform
+
+    @property
+    def tm_score(self):
+        """Score attained by g at the search scale, a lower bound on T*."""
+        return self.lower
 
     @property
     def gap(self):
@@ -70,7 +76,8 @@ class PairSearch:
         self._d = _standard_scale(len(x), molecule) if d is None else float(d)
         if not isfinite(self._d) or self._d <= 0:
             raise ValueError('expected a finite positive scale')
-        self._best = fit(x, y)
+        self._g = _transform(x, y)
+        self._best = self._g(x)
         self._b = float(score(self._best, y, self._d))
         rng = np.random.default_rng(20261206)
         n = len(x)
@@ -91,11 +98,11 @@ class PairSearch:
         """Coordinates of X in the frame of Y attaining the current lower bound."""
         return self._best.copy()
 
-    def _consider(self, pose):
+    def _consider(self, g, pose):
         old = self._b
         value = float(score(pose, self._y, self._d))
         if value > old:
-            self._b, self._best = value, pose
+            self._b, self._best, self._g = value, pose, g
         return self._b - old
 
     def _start_window(self):
@@ -105,16 +112,18 @@ class PairSearch:
         self._starts += 1
         w = np.zeros(n)
         w[left:left+width] = 1
-        self._current = fit(self._x, self._y, w)
-        self._consider(self._current)
+        g = _transform(self._x, self._y, w)
+        self._current = g(self._x)
+        self._consider(g, self._current)
         self._rk_left = 10
 
     def _update(self):
         # A new start can initially score less than the incumbent.
         w = (1+squared_scaled(self._current, self._y, self._d))**-2
         prev = score(self._current, self._y, self._d)
-        self._current = fit(self._x, self._y, w)
-        self._consider(self._current)
+        g = _transform(self._x, self._y, w)
+        self._current = g(self._x)
+        self._consider(g, self._current)
         gain = score(self._current, self._y, self._d) - prev
         self._rk_left = self._rk_left-1 if gain > 1e-10 else 0
 
@@ -136,8 +145,9 @@ class PairSearch:
         w = a*b
         upper = float(b.mean())
         if w.any():
-            pose = fit(self._x, self._y, w)
-            gain = self._consider(pose)
+            g = _transform(self._x, self._y, w)
+            pose = g(self._x)
+            gain = self._consider(g, pose)
             if gain > 1e-10:
                 self._rk_left = 10
                 self._current = pose
@@ -195,7 +205,7 @@ class PairSearch:
             else:
                 reason = 'split_limit'
             self._seconds += perf_counter()-start
-            return Bounds(self._b, self._u, decision, reason, self._splits, self._seconds)
+            return Bounds(self._b, self._u, decision, reason, self._splits, self._seconds, self._g)
 
 
 def compare(x, y, *, molecule='rna', d=None, tau=None, atol=None,
@@ -218,15 +228,32 @@ def compare_all(coords, *, molecule='rna', d=None, tau=None, atol=None,
         for i,j in combinations(range(len(coords)), 2):
             yield i, j, compare(coords[i], coords[j], molecule=molecule, d=d, **options)
         return
-    for r in screen(coords, molecule=molecule, d=d, tau=tau):
-        if r.decision != 'unresolved':
-            yield r.i, r.j, Bounds(r.lower, r.upper, r.decision, 'screen', 0, 0.)
-            continue
-        pair = compare(coords[r.i], coords[r.j], molecule=molecule, d=d, tau=tau, **options)
-        b,u = max(r.lower, pair.lower), min(r.upper, pair.upper)
+    coords, scale = _validate_pool(coords, d, tau, molecule)
+    ref, features = _reference_features(coords)
+    # Keep both sets of O(N) transforms used by screen(). Relative placement
+    # via model 0 attains at least the triangle bound in exact arithmetic.
+    frames = [[_transform(x, pivot) for x in coords] for pivot in (ref, coords[0])]
+    for i, j in combinations(range(len(coords)), 2):
+        x, y = coords[i], coords[j]
+        motions = (frame[i].relative_to(frame[j]) for frame in frames)
+        b, g = max(((float(score(m(x), y, scale)), m) for m in motions),
+                   key=lambda item: item[0])
+        u = float(matching_upper(features[i], features[j], len(x), scale))
         if b > u + 1e-10:
             raise ArithmeticError('inconsistent pool bounds')
-        yield r.i, r.j, Bounds(b, max(b,u), pair.decision, pair.stopped_by, pair.splits, pair.seconds)
+        u = max(b, u)
+        decision = _decision(b, u, tau)
+        if decision != 'unresolved':
+            yield i, j, Bounds(b, u, decision, 'screen', 0, 0., g)
+            continue
+        pair = compare(x, y, d=scale, tau=tau, **options)
+        if pair.lower > b:
+            b, g = pair.lower, pair.g
+        u = min(u, pair.upper)
+        if b > u + 1e-10:
+            raise ArithmeticError('inconsistent pool bounds')
+        yield i, j, Bounds(b, max(b, u), pair.decision, pair.stopped_by,
+                           pair.splits, pair.seconds, g)
 
 
 def compare_files(files, *, chain=None, molecule=None, **options):

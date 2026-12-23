@@ -1,4 +1,6 @@
 """Float64 reference for fixed correspondence. Poses act on row vectors."""
+from dataclasses import dataclass
+
 import numpy as np
 
 
@@ -34,6 +36,35 @@ def _weighted_motion(x, y, weights=None):
     if np.linalg.det(u @ vt) < 0:
         u[:, -1] *= -1
     return cx, u @ vt, cy
+
+
+@dataclass(frozen=True, eq=False)
+class RigidTransform:
+    """Map X to the frame of Y by g(x) = R x + t (column convention)."""
+    rotation: np.ndarray
+    translation: np.ndarray
+
+    def __post_init__(self):
+        for name, shape in (("rotation", (3, 3)), ("translation", (3,))):
+            a = np.asarray(getattr(self, name), dtype=float)
+            if a.shape != shape:
+                raise ValueError(f"{name} must have shape {shape}")
+            # Immutable backing keeps saved results independent of later calls.
+            object.__setattr__(self, name, np.frombuffer(a.tobytes(), dtype=float).reshape(shape))
+
+    def __call__(self, x):
+        """Apply to a point or an array of points with last dimension 3."""
+        return np.asarray(x, dtype=float) @ self.rotation.T + self.translation
+
+    def relative_to(self, other):
+        """Return other^{-1} composed with self for a shared target frame."""
+        r = other.rotation.T
+        return RigidTransform(r @ self.rotation, r @ (self.translation - other.translation))
+
+
+def _transform(x, y, weights=None):
+    cx, row, cy = _weighted_motion(x, y, weights)
+    return RigidTransform(row.T, cy - cx @ row)
 
 
 def fit(x, y, weights=None):

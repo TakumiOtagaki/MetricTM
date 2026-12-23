@@ -20,15 +20,19 @@ class PairResult(NamedTuple):
     upper: float
 
 
-def index(coords, seed=20261206):
+def _reference_features(coords, seed=20261206):
     rng = np.random.default_rng(seed)
     length = coords.shape[1]
     reference = coords[rng.integers(len(coords))]
-    poses = np.stack([fit(model, reference) for model in coords])
     edges = np.stack([rng.permutation(length)[:2*(length//2)].reshape(-1, 2)
                       for _ in range(8)])
     lengths = np.linalg.norm(coords[:, edges[:, :, 0]] - coords[:, edges[:, :, 1]], axis=-1)
-    return poses, lengths
+    return reference, lengths
+
+
+def index(coords, seed=20261206):
+    reference, lengths = _reference_features(coords, seed)
+    return np.stack([fit(model, reference) for model in coords]), lengths
 
 
 def _standard_scale(length, molecule):
@@ -50,17 +54,7 @@ def screen(coords, d: Optional[float] = None, tau: float = 0.8, *, molecule: str
     unordered pair, in index order. Validation occurs when iteration begins.
     A pair is accepted at lower >= tau and rejected at upper < tau.
     """
-    coords = np.asarray(coords, dtype=np.float64)
-    if (coords.ndim != 3 or coords.shape[-1] != 3 or min(coords.shape[:2]) < 2
-            or not np.isfinite(coords).all()
-            or not 0 <= tau <= 1):
-        raise ValueError('need finite (N,L,3) coordinates, N,L >= 2, d > 0 and 0 <= tau <= 1')
-    if molecule not in ('rna', 'protein'):
-        raise ValueError("molecule must be 'rna' or 'protein'")
-    if d is None:
-        d = _standard_scale(coords.shape[1], molecule)
-    elif not np.isfinite(d) or d <= 0:
-        raise ValueError('d must be finite and positive')
+    coords, d = _validate_pool(coords, d, tau, molecule)
     poses, features = index(coords)
     # Use model 0 as the predeclared representative. Each spoke gets one fit.
     spokes = {(0,j): score(fit(coords[j], coords[0]), coords[0], d)
@@ -99,3 +93,18 @@ def screen_files(files: Iterable[Union[str, Path]], *, d: Optional[float] = None
     if detected is not None and molecule is not None and detected != molecule:
         raise ValueError(f'selected chain is {detected}, requested {molecule}')
     return screen(coords, d, tau, molecule=detected or ('rna' if molecule is None else molecule))
+
+
+def _validate_pool(coords, d, tau, molecule):
+    coords = np.asarray(coords, dtype=np.float64)
+    if (coords.ndim != 3 or coords.shape[-1] != 3 or min(coords.shape[:2]) < 2
+            or not np.isfinite(coords).all()
+            or not 0 <= tau <= 1):
+        raise ValueError('need finite (N,L,3) coordinates, N,L >= 2, d > 0 and 0 <= tau <= 1')
+    if molecule not in ('rna', 'protein'):
+        raise ValueError("molecule must be 'rna' or 'protein'")
+    if d is None:
+        d = _standard_scale(coords.shape[1], molecule)
+    elif not np.isfinite(d) or d <= 0:
+        raise ValueError('d must be finite and positive')
+    return coords, d
