@@ -69,3 +69,10 @@ class StructureCLI(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('residue identities', result.stderr)
         self.assertFalse(result.stdout)
+
+    def test_progressive_files(self):
+        from metrictm import compare_files
+        files = sorted(EXAMPLES.glob('*.pdb'))
+        rows = list(compare_files(files, chain='A', tau=.8, max_splits=4))
+        self.assertEqual(len(rows),6)
+        self.assertEqual([r.decision for _,_,r in rows[:3]], ['reject','reject','accept'])
