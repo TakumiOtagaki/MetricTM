@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "Please cite the version of MetricTM used in your analysis."
+type: software
+title: "MetricTM: TM-score bounds for RNA and protein models with fixed residue correspondence"
+authors:
+  - family-names: Otagaki
+    given-names: Takumi
+  - family-names: Tsukiyama
+    given-names: Sho
+  - family-names: Sato
+    given-names: Kengo
+version: "0.1.1"
+license: MIT
+repository-code: "https://github.com/TakumiOtagaki/MetricTM"
+abstract: >-
+  MetricTM compares RNA or protein models whose residues are paired by sequence
+  position. It estimates lower and upper bounds on the maximum TM-score,
+  screens pairs at a chosen threshold, and returns the best rigid superposition
+  found by a pairwise search.
+keywords:
+  - TM-score
+  - RNA structure
+  - protein structure
+  - rigid superposition

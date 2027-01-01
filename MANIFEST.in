@@ -1,2 +1,2 @@
-include uv.lock screen_pool.py
+include CITATION.cff uv.lock screen_pool.py
 recursive-include examples *.pdb

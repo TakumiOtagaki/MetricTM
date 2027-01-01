@@ -53,6 +53,10 @@ in the same order as the CLI. Indices refer to your input order.
 uv run --locked python -m unittest discover -s tests
 ```
 
+## Citation
+
+See [CITATION.cff](CITATION.cff) for the software citation. The [benchmark repository](https://github.com/TakumiOtagaki/MetricTMBenchmarks) contains the experiments and the independent verification code used in the manuscript.
+
 ## License
 
 [MIT License](LICENSE). Copyright (c) 2026 MetricTM contributors.
