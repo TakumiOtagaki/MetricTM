@@ -1,5 +1,7 @@
 # MetricTM
 
+[![Zenodo DOI for v0.1.1](https://zenodo.org/badge/DOI/10.5281/zenodo.25857179.svg)](https://doi.org/10.5281/zenodo.25857179)
+
 Screen RNA or protein models of the same target for pairs that can attain a specified TM-score under fixed residue correspondence. For each pair, MetricTM reports a score interval and one of three decisions. It uses a shared pose, scores to the first model and internal distances from eight residue matchings.
 
 ## Try the four-structure example
